@@ -1,0 +1,9 @@
+# 禁止 Git 自动转换换行符，保证下载后的文件与本地验证时完全一致。
+# 中文 .ps1 带 UTF-8 BOM、.bat 为 CRLF，均需原样保留。
+* -text
+
+# 二进制文件明确标记，避免被当作文本处理
+*.exe binary
+*.dll binary
+*.ico binary
+*.cbor.gz binary
