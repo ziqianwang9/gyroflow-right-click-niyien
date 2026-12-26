@@ -1,0 +1,13 @@
+﻿{
+  "name": "Gyroflow 批量稳定化（尼影版）",
+  "repo": "gyroflow-right-click-niyien",
+  "gitee": "princess-qian/gyroflow-right-click-niyien",
+  "github": "ziqianwang9/gyroflow-right-click-niyien",
+  "restart": "",
+  "keep": [
+    "待处理视频",
+    "右键稳定化日志-*"
+  ],
+  "stopProcess": [],
+  "stopCommandLine": []
+}
