@@ -122,6 +122,10 @@ $totalBytes = ($targets | Measure-Object Length -Sum).Sum
 if (-not $totalBytes) { $totalBytes = 0 }
 
 Write-Host ""
+$exeVer = "未知"
+try { $exeVer = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch {}
+Write-Host ("内核路径 : {0}" -f $exe) -ForegroundColor DarkGray
+Write-Host ("内核版本 : {0}" -f $exeVer) -ForegroundColor DarkGray
 Write-Host "处理目录 : $Source"
 Write-Host ("找到视频 : {0} 个；待处理 {1} 个，跳过 {2} 个（已有结果）" -f $videos.Count, $targets.Count, $skipped)
 Write-Host ("总大小   : {0:N1} GB" -f ($totalBytes / 1GB))
@@ -207,16 +211,19 @@ for ($i = 0; $i -lt $targets.Count; $i += $BatchSize) {
     $psi.CreateNoWindow         = $true
     $psi.WorkingDirectory       = Split-Path -Parent $exe
 
-    "[第 $batchIndex 批] 开始 $(Get-Date -Format 'HH:mm:ss')" | Out-File -LiteralPath $logPath -Append -Encoding utf8
+    "[第 $batchIndex 批] 开始 $(Get-Date -Format 'HH:mm:ss')  内核=$exe ($exeVer)" | Out-File -LiteralPath $logPath -Append -Encoding utf8
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     $errTask = $proc.StandardError.ReadToEndAsync()
 
+    $recent = New-Object System.Collections.Generic.Queue[string]
     $lastPct = -1
     while (-not $proc.StandardOutput.EndOfStream) {
         $line = $proc.StandardOutput.ReadLine()
         if ($null -eq $line) { continue }
         $clean = $line -replace $ansi, ""
+        $recent.Enqueue($clean)
+        if ($recent.Count -gt 6) { $null = $recent.Dequeue() }
 
         if ($clean -match 'Rendering progress:\s*(\d+)/(\d+)') {
             $cur = [int]$Matches[1]; $tot = [int]$Matches[2]
@@ -229,7 +236,7 @@ for ($i = 0; $i -lt $targets.Count; $i += $BatchSize) {
         if ($clean -match 'Rendering completed') { Write-Host ("  完成：" + ($clean -replace '^.*Rendering completed:?\s*','' )) -ForegroundColor Green }
         if ($clean -match 'Rendering failed|Error:|No gyro data|file_exists|not found') {
             Write-Host ("  异常：" + $clean.Trim()) -ForegroundColor Yellow
-            $clean | Out-File -LiteralPath $logPath -Append -Encoding utf8
+            ($recent -join [Environment]::NewLine) | Out-File -LiteralPath $logPath -Append -Encoding utf8
         }
     }
     $proc.WaitForExit()
@@ -237,6 +244,14 @@ for ($i = 0; $i -lt $targets.Count; $i += $BatchSize) {
     $stderr = $errTask.Result
     if ($stderr -and $stderr.Trim() -ne "") {
         "STDERR: $($stderr.Trim())" | Out-File -LiteralPath $logPath -Append -Encoding utf8
+    }
+    if ($stderr -and $stderr.Trim() -ne "") {
+        $stderr.Trim() -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 5 | ForEach-Object {
+            Write-Host ("  STDERR: " + $_.Trim()) -ForegroundColor Yellow
+        }
+    }
+    if ($code -ne 0) {
+        Write-Host '  提示：渲染失败多为 GPU 编码器/驱动问题，可试 -Codec "H.264" -Bitrate 40，或先在 Gyroflow/尼影界面手动导出同一条做对比。' -ForegroundColor DarkGray
     }
     "[第 $batchIndex 批] 结束 exit=$code 累计 $([Math]::Round($timer.Elapsed.TotalMinutes,1)) 分钟" | Out-File -LiteralPath $logPath -Append -Encoding utf8
 

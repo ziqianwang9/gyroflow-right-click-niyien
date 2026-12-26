@@ -151,6 +151,10 @@ Write-Host ""
 Write-Host "=============================================" -ForegroundColor Cyan
 Write-Host " Gyroflow 右键批量稳定化" -ForegroundColor Cyan
 Write-Host "=============================================" -ForegroundColor Cyan
+$exeVer = "未知"
+try { $exeVer = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch {}
+Write-Host ("内核路径 : {0}" -f $exe) -ForegroundColor DarkGray
+Write-Host ("内核版本 : {0}" -f $exeVer) -ForegroundColor DarkGray
 Write-Host ("待处理 : {0} 个（跳过 {1} 个）" -f $targets.Count, $skipped)
 Write-Host ("输出参数 : {0} @ {1} Mbps，后缀 {2}" -f $Codec, $Bitrate, $suffix)
 Write-Host "输出位置 : 原视频所在目录"
@@ -170,6 +174,8 @@ $timer   = [System.Diagnostics.Stopwatch]::StartNew()
 Gyroflow 右键批量稳定化 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 视频数量: $($targets.Count) 个
 输出参数: codec=$Codec bitrate=$Bitrate
+内核路径: $exe
+内核版本: $exeVer
 镜头预设: $(if ($Preset -ne "") { $Preset } else { "自动识别" })
 "@ | Out-File -LiteralPath $logPath -Encoding utf8
 
@@ -212,11 +218,14 @@ function Invoke-GyroflowFile {
     $proc = [System.Diagnostics.Process]::Start($psi)
     $errTask = $proc.StandardError.ReadToEndAsync()
 
+    $recent = New-Object System.Collections.Generic.Queue[string]
     $lastPct = -1
     while (-not $proc.StandardOutput.EndOfStream) {
         $line = $proc.StandardOutput.ReadLine()
         if ($null -eq $line) { continue }
         $clean = $line -replace $ansi, ""
+        $recent.Enqueue($clean)
+        if ($recent.Count -gt 6) { $null = $recent.Dequeue() }
         if ($clean -match 'Rendering progress:\s*(\d+)/(\d+)') {
             $cur = [int]$Matches[1]; $tot = [int]$Matches[2]
             $pct = if ($tot -gt 0) { [int]($cur * 100 / $tot) } else { 0 }
@@ -230,7 +239,7 @@ function Invoke-GyroflowFile {
         }
         if ($clean -match 'Rendering failed|Error:|No gyro data|file_exists|not found') {
             Write-Host ("    异常：" + $clean.Trim()) -ForegroundColor Yellow
-            $clean | Out-File -LiteralPath $LogFile -Append -Encoding utf8
+            ($recent -join [Environment]::NewLine) | Out-File -LiteralPath $LogFile -Append -Encoding utf8
         }
     }
     $proc.WaitForExit()
@@ -238,6 +247,14 @@ function Invoke-GyroflowFile {
     $stderr = $errTask.Result
     if ($stderr -and $stderr.Trim() -ne "") {
         "STDERR[$(Split-Path -Leaf $Video.Name)]: $($stderr.Trim())" | Out-File -LiteralPath $LogFile -Append -Encoding utf8
+    }
+    if ($stderr -and $stderr.Trim() -ne "") {
+        $stderr.Trim() -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 5 | ForEach-Object {
+            Write-Host ("    STDERR: " + $_.Trim()) -ForegroundColor Yellow
+        }
+    }
+    if ($code -ne 0) {
+        Write-Host '    提示：渲染失败多为 GPU 编码器/驱动问题，可试 -Codec "H.264" -Bitrate 40，或先在 Gyroflow/尼影界面手动导出同一条做对比。' -ForegroundColor DarkGray
     }
     return $code
 }
